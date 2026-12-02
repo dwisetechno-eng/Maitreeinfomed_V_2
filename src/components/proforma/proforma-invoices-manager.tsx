@@ -991,9 +991,9 @@ export function ProformaInvoicesManager() {
       downloadBase64(result.base64, result.filename, result.mimeType)
       setNotice({
         tone: 'success',
-        message: `Downloaded ${filteredInvoices.length} proforma invoice${
+        message: `Downloaded the pending list (${filteredInvoices.length} invoice${
           filteredInvoices.length === 1 ? '' : 's'
-        } as a PDF.`,
+        }) as a PDF.`,
       })
     } catch (downloadError) {
       setNotice({
@@ -1097,6 +1097,7 @@ export function ProformaInvoicesManager() {
               tooltipText="Articles: add or remove linked requests"
               tooltip="native"
               variant="ghost"
+              tone="violet"
               size="sm"
               icon={<ListChecks />}
               onClick={() => {
@@ -1110,6 +1111,7 @@ export function ProformaInvoicesManager() {
               tooltipText="View invoice"
               tooltip="native"
               variant="ghost"
+              tone="sky"
               size="sm"
               icon={<Eye />}
               onClick={() => setViewTarget(invoice)}
@@ -1143,6 +1145,7 @@ export function ProformaInvoicesManager() {
               }
               tooltip="native"
               variant="ghost"
+              tone="indigo"
               size="sm"
               icon={<Pencil />}
               disabled={Boolean(invoice.tax_invoice_id)}
@@ -1293,28 +1296,6 @@ export function ProformaInvoicesManager() {
 
             <button
               type="button"
-              onClick={() => void handleDownloadListPdf()}
-              disabled={loading || downloadingList || filteredInvoices.length === 0}
-              title={
-                filteredInvoices.length === 0
-                  ? 'No proforma invoices match the current filters'
-                  : `Download ${filteredInvoices.length} proforma invoice${
-                      filteredInvoices.length === 1 ? '' : 's'
-                    } as PDF`
-              }
-              aria-label="Download the filtered proforma invoice list as PDF"
-              className={`${primaryButtonClass} px-2.5 py-2`}
-            >
-              {downloadingList ? (
-                <SpinnerIcon className="h-4 w-4" />
-              ) : (
-                <FileText className="h-4 w-4" />
-              )}
-              <span className="hidden sm:inline">PDF</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setGrouped((value) => !value)}
               aria-pressed={grouped}
               aria-label={grouped ? 'Show a flat list' : 'Group by client and department'}
@@ -1352,6 +1333,28 @@ export function ProformaInvoicesManager() {
             >
               {loading ? <SpinnerIcon className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
               <span className="hidden sm:inline">Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadListPdf()}
+              disabled={loading || downloadingList || filteredInvoices.length === 0}
+              title={
+                filteredInvoices.length === 0
+                  ? 'No proforma invoices match the current filters'
+                  : `Download the pending list (${filteredInvoices.length} invoice${
+                      filteredInvoices.length === 1 ? '' : 's'
+                    }) as PDF`
+              }
+              aria-label="Download the filtered proforma invoice pending list as PDF"
+              className={`${primaryButtonClass} px-2.5 py-2`}
+            >
+              {downloadingList ? (
+                <SpinnerIcon className="h-4 w-4" />
+              ) : (
+                <FileText className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">Pending List</span>
             </button>
           </div>
         </div>

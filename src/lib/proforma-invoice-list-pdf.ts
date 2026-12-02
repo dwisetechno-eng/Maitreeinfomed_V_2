@@ -1,13 +1,13 @@
 /**
  * Landscape PDF summary of proforma invoices.
  *
- * This is the table-style list used by the "download PDF" actions on the
+ * This is the table-style list used by the "Pending List" action on the
  * proforma invoice screen: invoice number, date, client, department, contact
- * person and amount. It intentionally does not render the full invoice
- * letterhead or line items.
+ * person and amount, grouped by client and then department, with subtotals and
+ * a grand total. Rows are ordered by PI date inside each department.
  */
 
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib'
 
 import { formatDocumentDate, formatMoney } from '@/lib/invoice-documents'
 import { sanitizeWinAnsiText } from '@/lib/pdf-text'
@@ -24,7 +24,11 @@ const BORDER = rgb(0.79, 0.82, 0.86)
 const HEADER_FILL = rgb(0.12, 0.23, 0.54) // Proforma blue
 const HEADER_TEXT = rgb(1, 1, 1)
 const ZEBRA_FILL = rgb(0.95, 0.97, 1)
-const TOTAL_FILL = rgb(0.86, 0.91, 1)
+const CLIENT_FILL = rgb(0.84, 0.9, 1)
+const DEPARTMENT_FILL = rgb(0.92, 0.95, 1)
+const SUBTOTAL_FILL = rgb(0.9, 0.94, 1)
+const CLIENT_TOTAL_FILL = rgb(0.8, 0.87, 1)
+const TOTAL_FILL = rgb(0.72, 0.82, 0.98)
 const WHITE = rgb(1, 1, 1)
 
 const BODY_SIZE = 8.5
@@ -32,9 +36,14 @@ const BODY_LINE_HEIGHT = 11
 const CELL_PADDING_X = 5
 const CELL_PADDING_Y = 4
 const HEADER_HEIGHT = 21
+const CLIENT_HEIGHT = 19
+const DEPARTMENT_HEIGHT = 17
+const SUBTOTAL_HEIGHT = 20
 
 export type ProformaInvoiceSummaryRow = {
   number: string
+  /** Sortable date (ISO or `YYYY-MM-DD`) used to order rows inside a group. */
+  date?: string
   dateLabel: string
   client: string
   department: string
@@ -47,6 +56,18 @@ export type ProformaInvoiceSummaryInput = {
   title?: string
   subtitle?: string
   generatedAt?: Date
+}
+
+export type ProformaInvoiceDepartmentGroup = {
+  department: string
+  rows: ProformaInvoiceSummaryRow[]
+  total: number
+}
+
+export type ProformaInvoiceClientGroup = {
+  client: string
+  departments: ProformaInvoiceDepartmentGroup[]
+  total: number
 }
 
 type Column = {
@@ -72,6 +93,58 @@ const COLUMNS: Column[] = [
     value: (row) => formatMoney(row.amount),
   },
 ]
+
+function sumAmounts(rows: ProformaInvoiceSummaryRow[]): number {
+  const total = rows.reduce((sum, row) => sum + (Number.isFinite(row.amount) ? row.amount : 0), 0)
+
+  return Math.round((total + Number.EPSILON) * 100) / 100
+}
+
+/** Group rows by client → department, ordering by PI date inside each department. */
+export function groupProformaSummaryRows(
+  rows: ProformaInvoiceSummaryRow[]
+): ProformaInvoiceClientGroup[] {
+  const sorted = [...rows].sort((a, b) => {
+    const dateA = a.date?.trim() || '9999-12-31'
+    const dateB = b.date?.trim() || '9999-12-31'
+    const byDate = dateA.localeCompare(dateB)
+
+    return byDate !== 0 ? byDate : a.number.localeCompare(b.number)
+  })
+
+  const clients = new Map<string, Map<string, ProformaInvoiceSummaryRow[]>>()
+
+  for (const row of sorted) {
+    const client = row.client?.trim() || 'Unknown client'
+    const department = row.department?.trim() || 'Unassigned department'
+    const departments = clients.get(client) ?? new Map<string, ProformaInvoiceSummaryRow[]>()
+    const departmentRows = departments.get(department) ?? []
+
+    departmentRows.push(row)
+    departments.set(department, departmentRows)
+    clients.set(client, departments)
+  }
+
+  return [...clients.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([client, departments]) => {
+      const departmentGroups = [...departments.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([department, departmentRows]) => ({
+          department,
+          rows: departmentRows,
+          total: sumAmounts(departmentRows),
+        }))
+
+      return {
+        client,
+        departments: departmentGroups,
+        total: Math.round(
+          (departmentGroups.reduce((sum, group) => sum + group.total, 0) + Number.EPSILON) * 100
+        ) / 100,
+      }
+    })
+}
 
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
   const words = sanitizeWinAnsiText(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
@@ -177,11 +250,7 @@ function drawPageTitle(
   return cursor - 16
 }
 
-function drawTableHeader(
-  page: PDFPage,
-  y: number,
-  bold: PDFFont
-): number {
+function drawTableHeader(page: PDFPage, y: number, bold: PDFFont): number {
   page.drawRectangle({
     x: MARGIN,
     y: y - HEADER_HEIGHT,
@@ -249,7 +318,7 @@ function drawTableRow(
   })
 
   let x = MARGIN
-  let lineTop = y - CELL_PADDING_Y - BODY_LINE_HEIGHT + 2
+  const lineTop = y - CELL_PADDING_Y - BODY_LINE_HEIGHT + 2
 
   for (const column of COLUMNS) {
     const lines = wrapText(
@@ -285,6 +354,39 @@ function drawTableRow(
   }
 }
 
+function drawBand(
+  page: PDFPage,
+  y: number,
+  height: number,
+  label: string,
+  fill: RGB,
+  font: PDFFont,
+  size: number,
+  options?: { amount?: number; indent?: number; color?: RGB }
+): number {
+  page.drawRectangle({
+    x: MARGIN,
+    y: y - height,
+    width: CONTENT_W,
+    height,
+    color: fill,
+    borderColor: BORDER,
+    borderWidth: 0.75,
+  })
+
+  const baseline = y - height + (height - size) / 2 + 1
+  const color = options?.color ?? INK
+  drawCellText(page, label, MARGIN + 8 + (options?.indent ?? 0), baseline, font, size, color)
+
+  if (options?.amount !== undefined) {
+    const text = formatMoney(options.amount)
+    const width = font.widthOfTextAtSize(text, size)
+    drawCellText(page, text, MARGIN + CONTENT_W - CELL_PADDING_X - width, baseline, font, size, color)
+  }
+
+  return y - height
+}
+
 function drawTotalRow(
   page: PDFPage,
   y: number,
@@ -293,7 +395,7 @@ function drawTotalRow(
   bold: PDFFont
 ): number {
   const height = 24
-  const label = `Total (${invoiceCount} invoice${invoiceCount === 1 ? '' : 's'})`
+  const label = `Grand Total (${invoiceCount} invoice${invoiceCount === 1 ? '' : 's'})`
 
   page.drawRectangle({
     x: MARGIN,
@@ -351,7 +453,7 @@ export async function renderProformaInvoiceListPdf(
   const font = await doc.embedFont(StandardFonts.Helvetica)
   const bold = await doc.embedFont(StandardFonts.HelveticaBold)
 
-  const title = input.title?.trim() || 'Proforma Invoices'
+  const title = input.title?.trim() || 'Pending List'
   const subtitle = input.subtitle?.trim() || ''
   const generatedLabel = formatDocumentDate(
     (input.generatedAt ?? new Date()).toISOString()
@@ -362,46 +464,127 @@ export async function renderProformaInvoiceListPdf(
   y = drawPageTitle(page, y, title, subtitle, generatedLabel, bold, font)
   y = drawTableHeader(page, y, bold)
 
-  input.rows.forEach((row, index) => {
-    const height = rowHeight(row, index, font)
-
-    if (y - height < BOTTOM_LIMIT) {
-      page = doc.addPage([PAGE_W, PAGE_H])
-      y = PAGE_H - MARGIN
-      y = drawPageTitle(
-        page,
-        y,
-        `${title} (continued)`,
-        '',
-        generatedLabel,
-        bold,
-        font
-      )
-      y = drawTableHeader(page, y, bold)
-    }
-
-    drawTableRow(page, y, height, row, index, font)
-    y -= height
-  })
-
-  const total = input.rows.reduce((sum, row) => sum + (Number.isFinite(row.amount) ? row.amount : 0), 0)
-
-  if (y - 24 < BOTTOM_LIMIT) {
+  const startContinuationPage = () => {
     page = doc.addPage([PAGE_W, PAGE_H])
     y = PAGE_H - MARGIN
-    y = drawPageTitle(
-      page,
-      y,
-      `${title} (continued)`,
-      '',
-      generatedLabel,
-      bold,
-      font
-    )
+    y = drawPageTitle(page, y, `${title} (continued)`, '', generatedLabel, bold, font)
     y = drawTableHeader(page, y, bold)
   }
 
-  drawTotalRow(page, y, total, input.rows.length, bold)
+  const needsRoom = (height: number) => y - height < BOTTOM_LIMIT
+
+  let serial = 0
+
+  for (const client of groupProformaSummaryRows(input.rows)) {
+    // Keep the client band together with its first department and row.
+    if (needsRoom(CLIENT_HEIGHT + DEPARTMENT_HEIGHT + 24)) {
+      startContinuationPage()
+    }
+
+    y = drawBand(page, y, CLIENT_HEIGHT, `Client: ${client.client}`, CLIENT_FILL, bold, 9)
+
+    for (const department of client.departments) {
+      if (needsRoom(DEPARTMENT_HEIGHT + 24)) {
+        startContinuationPage()
+        y = drawBand(
+          page,
+          y,
+          CLIENT_HEIGHT,
+          `Client: ${client.client} (continued)`,
+          CLIENT_FILL,
+          bold,
+          9
+        )
+      }
+
+      y = drawBand(
+        page,
+        y,
+        DEPARTMENT_HEIGHT,
+        `Department: ${department.department}`,
+        DEPARTMENT_FILL,
+        bold,
+        8.5,
+        { indent: 10 }
+      )
+
+      for (const row of department.rows) {
+        serial += 1
+        const index = serial - 1
+        const height = rowHeight(row, index, font)
+
+        if (needsRoom(height)) {
+          startContinuationPage()
+          y = drawBand(
+            page,
+            y,
+            CLIENT_HEIGHT,
+            `Client: ${client.client} - ${department.department} (continued)`,
+            CLIENT_FILL,
+            bold,
+            8.5
+          )
+        }
+
+        drawTableRow(page, y, height, row, index, font)
+        y -= height
+      }
+
+      if (needsRoom(SUBTOTAL_HEIGHT)) {
+        startContinuationPage()
+        y = drawBand(
+          page,
+          y,
+          CLIENT_HEIGHT,
+          `Client: ${client.client} - ${department.department} (continued)`,
+          CLIENT_FILL,
+          bold,
+          8.5
+        )
+      }
+
+      y = drawBand(
+        page,
+        y,
+        SUBTOTAL_HEIGHT,
+        `Subtotal - ${department.department}`,
+        SUBTOTAL_FILL,
+        bold,
+        8.5,
+        { amount: department.total, indent: 10 }
+      )
+    }
+
+    if (needsRoom(SUBTOTAL_HEIGHT)) {
+      startContinuationPage()
+      y = drawBand(
+        page,
+        y,
+        CLIENT_HEIGHT,
+        `Client: ${client.client} (continued)`,
+        CLIENT_FILL,
+        bold,
+        9
+      )
+    }
+
+    y = drawBand(
+      page,
+      y,
+      SUBTOTAL_HEIGHT,
+      `Total - ${client.client}`,
+      CLIENT_TOTAL_FILL,
+      bold,
+      9,
+      { amount: client.total }
+    )
+  }
+
+  if (needsRoom(24)) {
+    startContinuationPage()
+  }
+
+  drawTotalRow(page, y, sumAmounts(input.rows), input.rows.length, bold)
   drawPageFooters(doc, font)
 
   const bytes = await doc.save()

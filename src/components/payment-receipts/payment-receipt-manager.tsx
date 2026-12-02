@@ -599,6 +599,7 @@ export function PaymentReceiptManager() {
               }
               tooltip="native"
               variant="ghost"
+              tone="cyan"
               size="sm"
               icon={<Coins />}
               disabled={!receipt.client_id}
@@ -609,6 +610,7 @@ export function PaymentReceiptManager() {
               tooltipText="Edit receipt"
               tooltip="native"
               variant="ghost"
+              tone="indigo"
               size="sm"
               icon={<Pencil />}
               onClick={() => openEditDialog(receipt)}

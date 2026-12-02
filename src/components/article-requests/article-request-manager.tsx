@@ -1195,6 +1195,7 @@ export function ArticleRequestManager() {
               tooltipText="Edit request"
               tooltip="native"
               variant="ghost"
+              tone="indigo"
               size="sm"
               icon={<Pencil />}
               onClick={() => openEditDialog(article)}

@@ -494,6 +494,7 @@ export async function downloadProformaInvoiceListPdf(
 
       return {
         number: invoice.pi_number?.trim() || invoice.id.slice(0, 8).toUpperCase(),
+        date: invoice.pi_date ?? invoice.invoice_date ?? invoice.created_at ?? '',
         dateLabel: formatDocumentDate(
           invoice.pi_date ?? invoice.invoice_date ?? invoice.created_at
         ),
@@ -514,18 +515,17 @@ export async function downloadProformaInvoiceListPdf(
     })
 
     const scope = options?.scopeLabel?.trim() ?? ''
-    const single = rows.length === 1 && !scope
 
     const buffer = await renderProformaInvoiceListPdf({
       rows,
-      title: single ? 'Proforma Invoice Summary' : 'Proforma Invoices',
+      title: 'Pending List',
       subtitle: scope,
     })
 
     const datePart = new Date().toISOString().slice(0, 10)
     const filename = scope
-      ? `Proforma-Invoices-${safeFilenamePart(scope, 'Department')}-${datePart}.pdf`
-      : `Proforma-Invoice-${safeFilenamePart(rows[0]?.number ?? 'Summary', 'Summary')}.pdf`
+      ? `Pending-List-${safeFilenamePart(scope, 'Filtered')}-${datePart}.pdf`
+      : `Pending-List-${datePart}.pdf`
 
     return {
       ok: true,

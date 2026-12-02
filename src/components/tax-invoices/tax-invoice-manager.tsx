@@ -993,6 +993,7 @@ export function TaxInvoiceManager() {
               tooltipText="Proformas: add or remove linked proforma invoices"
               tooltip="native"
               variant="ghost"
+              tone="violet"
               size="sm"
               icon={<ListChecks />}
               onClick={() => setViewTarget(invoice)}
@@ -1002,11 +1003,12 @@ export function TaxInvoiceManager() {
               tooltipText="View invoice"
               tooltip="native"
               variant="ghost"
+              tone="sky"
               size="sm"
               icon={<Eye />}
               onClick={() => setViewTarget(invoice)}
             />
-                        <IconButton
+            <IconButton
               label={`Download ${invoice.tax_invoice_number ?? 'tax invoice'} as Word`}
               tooltipText={
                 downloadingId === invoice.id
@@ -1015,6 +1017,7 @@ export function TaxInvoiceManager() {
               }
               tooltip="native"
               variant="ghost"
+              tone="brand"
               size="sm"
               icon={
                 downloadingId === invoice.id ? (
@@ -1035,6 +1038,7 @@ export function TaxInvoiceManager() {
               }
               tooltip="native"
               variant="ghost"
+              tone="amber"
               size="sm"
               icon={
                 downloadingProofId === invoice.id ? (
@@ -1051,6 +1055,7 @@ export function TaxInvoiceManager() {
               tooltipText="Edit invoice details"
               tooltip="native"
               variant="ghost"
+              tone="indigo"
               size="sm"
               icon={<Pencil />}
               onClick={() => openEditDialog(invoice)}
