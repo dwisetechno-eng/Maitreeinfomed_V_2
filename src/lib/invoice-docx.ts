@@ -744,6 +744,58 @@ function buildGstSummary(data: InvoiceDocumentData): Table {
   })
 }
 
+/** Bank details box shown on tax invoices only, above the signature area. */
+function buildBankDetails(data: InvoiceDocumentData): Table {
+  const theme = invoiceTheme(data.kind)
+  const bank = data.bank
+  const columnWidth = Math.floor(CONTENT_WIDTH / 3)
+
+  return new Table({
+    width: { size: CONTENT_WIDTH, type: WidthType.DXA },
+    layout: 'fixed',
+    borders: TABLE_BORDERS,
+    rows: [
+      new TableRow({
+        cantSplit: true,
+        children: [
+          cell([label('Bank Details', theme.primary)], {
+            width: CONTENT_WIDTH,
+            columnSpan: 3,
+            shading: theme.primaryPale,
+            borders: TABLE_BORDERS,
+          }),
+        ],
+      }),
+      new TableRow({
+        cantSplit: true,
+        children: [
+          cell(
+            [
+              label('A/c Name'),
+              line(bank.accountName, { size: 17, bold: true }),
+            ],
+            { width: columnWidth, shading: SURFACE }
+          ),
+          cell(
+            [
+              label('A/c No'),
+              line(bank.accountNumber, { size: 17, bold: true }),
+            ],
+            { width: columnWidth, shading: SURFACE }
+          ),
+          cell(
+            [
+              label('IFSC Code'),
+              line(bank.ifsc, { size: 17, bold: true }),
+            ],
+            { width: CONTENT_WIDTH - columnWidth * 2, shading: SURFACE }
+          ),
+        ],
+      }),
+    ],
+  })
+}
+
 function buildFooterBlock(data: InvoiceDocumentData): Table {
   const theme = invoiceTheme(data.kind)
 
@@ -814,7 +866,17 @@ export async function renderInvoiceDocx(data: InvoiceDocumentData): Promise<Buff
     new Paragraph({ spacing: { after: 80 } }),
     buildTotals(data),
     new Paragraph({ spacing: { after: 80 } }),
-    buildGstSummary(data),
+    buildGstSummary(data)
+  )
+
+  if (data.kind === 'TAX') {
+    children.push(
+      new Paragraph({ spacing: { after: 80 } }),
+      buildBankDetails(data)
+    )
+  }
+
+  children.push(
     new Paragraph({ spacing: { after: 160 } }),
     buildFooterBlock(data)
   )

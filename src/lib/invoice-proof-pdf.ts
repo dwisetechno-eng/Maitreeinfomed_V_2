@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 
 import type { InvoiceDocumentData } from '@/lib/invoice-documents'
+import { sanitizeWinAnsiText } from '@/lib/pdf-text'
 
 const PAGE_W = 595.28 // A4
 const PAGE_H = 841.89
@@ -8,7 +9,7 @@ const MARGIN = 36
 const CONTENT_W = PAGE_W - MARGIN * 2
 
 function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
-  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  const words = sanitizeWinAnsiText(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
   if (words.length === 0) return ['']
   const lines: string[] = []
   let line = words[0]
@@ -44,7 +45,7 @@ function drawBox(
 }
 
 function drawLabel(page: PDFPage, text: string, x: number, y: number, font: PDFFont) {
-  page.drawText(text.toUpperCase(), {
+  page.drawText(sanitizeWinAnsiText(text).toUpperCase(), {
     x,
     y,
     size: 7,
@@ -74,7 +75,11 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
   ) => {
     drawBox(page, x, y, colW, partyH)
     drawLabel(page, titleText, x + 10, y - 16, bold)
-    page.drawText(name || '-', {
+    const safeName = sanitizeWinAnsiText(name || '-')
+    const safeLines = lines.map((entry) => sanitizeWinAnsiText(entry))
+    const safeGstin = sanitizeWinAnsiText(gstin || '-')
+    const safeState = sanitizeWinAnsiText(state || '-')
+    page.drawText(safeName, {
       x: x + 10,
       y: y - 31,
       size: 10,
@@ -82,11 +87,11 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
       color: rgb(0.06, 0.09, 0.16),
     })
     let ly = y - 44
-    for (const l of lines.slice(0, 3)) {
+    for (const l of safeLines.slice(0, 3)) {
       page.drawText(l, { x: x + 10, y: ly, size: 8, font, color: rgb(0.2, 0.24, 0.3) })
       ly -= 11
     }
-    page.drawText(`GSTIN/UIN: ${gstin || '-'}`, {
+    page.drawText(`GSTIN/UIN: ${safeGstin}`, {
       x: x + 10,
       y: ly,
       size: 8,
@@ -94,7 +99,7 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
       color: rgb(0.2, 0.24, 0.3),
     })
     ly -= 11
-    page.drawText(`State: ${state || '-'}`, {
+    page.drawText(`State: ${safeState}`, {
       x: x + 10,
       y: ly,
       size: 8,
@@ -126,14 +131,14 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
   drawLabel(page, 'Kind Attn', MARGIN + 10, y - 16, bold)
   let ay = y - 31
   for (const l of (data.kindAttention.length > 0 ? data.kindAttention : ['-']).slice(0, 3)) {
-    page.drawText(l, { x: MARGIN + 10, y: ay, size: 9, font, color: rgb(0.06, 0.09, 0.16) })
+    page.drawText(sanitizeWinAnsiText(l), { x: MARGIN + 10, y: ay, size: 9, font, color: rgb(0.06, 0.09, 0.16) })
     ay -= 12
   }
 
   drawBox(page, MARGIN + colW, y, colW, detailH)
   const detailColW = colW / 2
   drawLabel(page, "BUYER'S ORDER NO.", MARGIN + colW + 10, y - 16, bold)
-  page.drawText(data.buyerOrderNo || '-', {
+  page.drawText(sanitizeWinAnsiText(data.buyerOrderNo || '-'), {
     x: MARGIN + colW + 10,
     y: y - 31,
     size: 9,
@@ -141,7 +146,7 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
     color: rgb(0.06, 0.09, 0.16),
   })
   drawLabel(page, 'ORDER DATE', MARGIN + colW + detailColW + 4, y - 16, bold)
-  page.drawText(data.buyerOrderDateLabel || '-', {
+  page.drawText(sanitizeWinAnsiText(data.buyerOrderDateLabel || '-'), {
     x: MARGIN + colW + detailColW + 4,
     y: y - 31,
     size: 9,
@@ -151,7 +156,7 @@ export async function renderTaxInvoiceProofPdf(data: InvoiceDocumentData): Promi
   y -= detailH + 20
 
   // Centered, bold, underlined heading before table.
-  const title = `PROOF OF ARTICLES Ref - ${data.invoiceNumber}`
+  const title = sanitizeWinAnsiText(`PROOF OF ARTICLES Ref - ${data.invoiceNumber}`)
   const titleSize = 14
   const titleWidth = bold.widthOfTextAtSize(title, titleSize)
   const titleX = MARGIN + (CONTENT_W - titleWidth) / 2

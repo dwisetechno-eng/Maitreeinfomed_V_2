@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Download,
   Eye,
+  FileText,
   Layers,
   ListChecks,
   Pencil,
@@ -18,7 +19,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
-import { downloadProformaDocument } from '@/actions/invoice-documents'
+import { downloadProformaDocument, downloadProformaInvoiceListPdf } from '@/actions/invoice-documents'
 import { CreateProformaDialog } from '@/components/dialogs/CreateProformaDialog'
 import {
   SUPABASE_SETUP_MESSAGE,
@@ -50,6 +51,7 @@ import {
   groupInvoicesByClientAndDepartment,
   invoiceDepartmentRef,
   type DepartmentOption,
+  type InvoiceDepartmentGroup,
 } from '@/lib/invoice-grouping'
 import {
   articleLinkAmount,
@@ -176,6 +178,8 @@ export function ProformaInvoicesManager() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const [downloadingListId, setDownloadingListId] = useState<string | null>(null)
+  const [downloadingDepartmentKey, setDownloadingDepartmentKey] = useState<string | null>(null)
 
   const clientNames = useMemo(() => {
     const map = new Map<string, string>()
@@ -950,6 +954,94 @@ export function ProformaInvoicesManager() {
     }
   }
 
+  async function handleDownloadListPdf(invoice: ProformaInvoiceRow) {
+    if (downloadingListId) {
+      return
+    }
+
+    setDownloadingListId(invoice.id)
+    setNotice(null)
+
+    try {
+      const result = await downloadProformaInvoiceListPdf([invoice.id])
+
+      if (!result.ok) {
+        setNotice({ tone: 'error', message: result.error })
+        return
+      }
+
+      downloadBase64(result.base64, result.filename, result.mimeType)
+      setNotice({
+        tone: 'success',
+        message: `Downloaded ${
+          invoice.pi_number?.trim() || 'the proforma invoice'
+        } summary as a PDF.`,
+      })
+    } catch (downloadError) {
+      setNotice({
+        tone: 'error',
+        message: getErrorMessage(
+          downloadError,
+          'Could not generate the proforma invoice PDF.'
+        ),
+      })
+    } finally {
+      setDownloadingListId(null)
+    }
+  }
+
+  async function handleDownloadDepartmentPdf(
+    department: InvoiceDepartmentGroup<ProformaInvoiceRow>,
+    clientLabel: string
+  ) {
+    if (downloadingDepartmentKey) {
+      return
+    }
+
+    const pending = department.invoices.filter(isPendingForTaxInvoice)
+
+    if (pending.length === 0) {
+      setNotice({
+        tone: 'error',
+        message: 'There are no proforma invoices pending a tax invoice in this department.',
+      })
+      return
+    }
+
+    setDownloadingDepartmentKey(department.key)
+    setNotice(null)
+
+    try {
+      const result = await downloadProformaInvoiceListPdf(
+        pending.map((invoice) => invoice.id),
+        { departmentLabel: department.department.label, clientLabel }
+      )
+
+      if (!result.ok) {
+        setNotice({ tone: 'error', message: result.error })
+        return
+      }
+
+      downloadBase64(result.base64, result.filename, result.mimeType)
+      setNotice({
+        tone: 'success',
+        message: `Downloaded ${pending.length} pending proforma invoice${
+          pending.length === 1 ? '' : 's'
+        } for ${department.department.label} as a PDF.`,
+      })
+    } catch (downloadError) {
+      setNotice({
+        tone: 'error',
+        message: getErrorMessage(
+          downloadError,
+          'Could not generate the department proforma invoice PDF.'
+        ),
+      })
+    } finally {
+      setDownloadingDepartmentKey(null)
+    }
+  }
+
   function downloadBase64(base64: string, filename: string, mimeType: string) {
     const binary = atob(base64)
     const bytes = new Uint8Array(binary.length)
@@ -1075,6 +1167,26 @@ export function ProformaInvoicesManager() {
               }
               disabled={downloadingId !== null}
               onClick={() => void handleDownloadWord(invoice)}
+            />
+            <IconButton
+              label={`Download ${invoice.pi_number ?? 'invoice'} summary as PDF`}
+              tooltipText={
+                downloadingListId === invoice.id
+                  ? 'Generating PDF…'
+                  : 'Download list PDF (.pdf)'
+              }
+              tooltip="native"
+              variant="ghost"
+              size="sm"
+              icon={
+                downloadingListId === invoice.id ? (
+                  <SpinnerIcon className="h-4 w-4" />
+                ) : (
+                  <FileText />
+                )
+              }
+              disabled={downloadingListId !== null}
+              onClick={() => void handleDownloadListPdf(invoice)}
             />
             <IconButton
               label={`Edit ${invoice.pi_number ?? 'invoice'}`}
@@ -1402,31 +1514,66 @@ export function ProformaInvoicesManager() {
                           {!clientCollapsed &&
                             client.departments.map((department) => {
                               const departmentCollapsed = collapsedDepartments.has(department.key)
+                              const pendingCount =
+                                department.invoices.filter(isPendingForTaxInvoice).length
 
                               return (
                                 <Fragment key={department.key}>
                                   <tr className="bg-slate-50">
                                     <td colSpan={8} className="p-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleDepartmentGroup(department.key)}
-                                        aria-expanded={!departmentCollapsed}
-                                        className="flex w-full flex-wrap items-center gap-2 py-1.5 pl-9 pr-4 text-left text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100"
-                                      >
-                                        {departmentCollapsed ? (
-                                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                                        ) : (
-                                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                                        )}
-                                        <span>{department.department.label}</span>
-                                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-normal text-slate-500 ring-1 ring-inset ring-slate-200">
-                                          {department.invoiceCount} invoice
-                                          {department.invoiceCount === 1 ? '' : 's'}
-                                        </span>
-                                        <span className="ml-auto text-[11px] font-semibold tabular-nums text-slate-600">
-                                          {formatCurrency(sumGrandTotals(department.invoices))}
-                                        </span>
-                                      </button>
+                                      <div className="flex flex-wrap items-center gap-2 py-1.5 pl-9 pr-4 text-xs font-medium text-slate-600">
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleDepartmentGroup(department.key)}
+                                          aria-expanded={!departmentCollapsed}
+                                          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left transition-colors hover:text-slate-900"
+                                        >
+                                          {departmentCollapsed ? (
+                                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                          ) : (
+                                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                          )}
+                                          <span>{department.department.label}</span>
+                                          <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-normal text-slate-500 ring-1 ring-inset ring-slate-200">
+                                            {department.invoiceCount} invoice
+                                            {department.invoiceCount === 1 ? '' : 's'}
+                                          </span>
+                                          <span className="ml-auto text-[11px] font-semibold tabular-nums text-slate-600">
+                                            {formatCurrency(sumGrandTotals(department.invoices))}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleDownloadDepartmentPdf(
+                                              department,
+                                              client.clientLabel
+                                            )
+                                          }
+                                          disabled={
+                                            pendingCount === 0 ||
+                                            downloadingDepartmentKey !== null
+                                          }
+                                          title={
+                                            pendingCount === 0
+                                              ? 'No invoices pending a tax invoice in this department'
+                                              : `Download ${pendingCount} invoice${
+                                                  pendingCount === 1 ? '' : 's'
+                                                } pending a tax invoice as PDF`
+                                          }
+                                          aria-label={`Download PDF of ${pendingCount} pending proforma invoice${
+                                            pendingCount === 1 ? '' : 's'
+                                          } for ${department.department.label}`}
+                                          className={`${secondaryButtonClass} px-2 py-1 text-[11px]`}
+                                        >
+                                          {downloadingDepartmentKey === department.key ? (
+                                            <SpinnerIcon className="h-3.5 w-3.5" />
+                                          ) : (
+                                            <FileText className="h-3.5 w-3.5" />
+                                          )}
+                                          PDF
+                                        </button>
+                                      </div>
                                     </td>
                                   </tr>
                                   {!departmentCollapsed &&
@@ -1939,6 +2086,16 @@ export function ProformaInvoicesManager() {
       />
     </div>
   )
+}
+
+function isPendingForTaxInvoice(invoice: ProformaInvoiceRow): boolean {
+  if (invoice.tax_invoice_id) {
+    return false
+  }
+
+  const status = (invoice.status_code ?? '').trim().toUpperCase()
+
+  return status !== 'TAX_INVOICE_GENERATED' && status !== 'CANCELLED'
 }
 
 function totalsFor(articles: LinkedArticle[], taxRate: number | null | undefined) {

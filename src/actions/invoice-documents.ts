@@ -7,8 +7,13 @@
  */
 
 import type { ArticleRequestRow } from '@/lib/article-request-meta'
-import { buildInvoiceDocumentData, type InvoiceClientInfo } from '@/lib/invoice-documents'
+import {
+  buildInvoiceDocumentData,
+  formatDocumentDate,
+  type InvoiceClientInfo,
+} from '@/lib/invoice-documents'
 import { renderInvoiceDocx } from '@/lib/invoice-docx'
+import { renderProformaInvoiceListPdf } from '@/lib/proforma-invoice-list-pdf'
 import { renderTaxInvoiceProofPdf } from '@/lib/invoice-proof-pdf'
 import { isMissingColumnError } from '@/lib/supabase-errors'
 import { createClient } from '@/utils/supabase/server'
@@ -37,6 +42,21 @@ type ProformaInvoiceRow = {
   tax_total: number | null
   grand_total: number | null
   document_content: string | null
+  created_at: string | null
+}
+
+type ProformaListRow = {
+  id: string
+  pi_number: string | null
+  pi_date: string | null
+  invoice_date: string | null
+  client_id: string | null
+  department_id?: string | null
+  contact_id?: string | null
+  subtotal: number | null
+  tax_amount?: number | null
+  tax_total?: number | null
+  grand_total: number | null
   created_at: string | null
 }
 
@@ -309,6 +329,216 @@ export async function downloadProformaDocument(
     return {
       ok: false,
       error: errorMessage(error, 'Could not generate the proforma invoice document.'),
+    }
+  }
+}
+
+/** Render a list-style PDF summary of one or more proforma invoices. */
+export async function downloadProformaInvoiceListPdf(
+  invoiceIds: string[],
+  options?: { departmentLabel?: string | null; clientLabel?: string | null }
+): Promise<InvoiceDocumentResult> {
+  try {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(invoiceIds) ? invoiceIds : [])
+          .map((value) => (typeof value === 'string' ? value.trim() : ''))
+          .filter(Boolean)
+      )
+    )
+
+    if (ids.length === 0) {
+      return { ok: false, error: 'Choose at least one proforma invoice to download.' }
+    }
+
+    if (ids.length > 500) {
+      return { ok: false, error: 'Download at most 500 invoices at a time.' }
+    }
+
+    const supabase = await createClient()
+    const { data, error } = await supabase
+      .from('proforma_invoices')
+      .select('*')
+      .in('id', ids)
+
+    if (error) {
+      throw error
+    }
+
+    const byId = new Map(
+      ((data ?? []) as ProformaListRow[]).map((invoice) => [invoice.id, invoice])
+    )
+    const invoices = ids
+      .map((id) => byId.get(id))
+      .filter((invoice): invoice is ProformaListRow => Boolean(invoice))
+
+    if (invoices.length === 0) {
+      return { ok: false, error: 'The selected proforma invoices could not be found.' }
+    }
+
+    const clientIds = Array.from(
+      new Set(invoices.map((invoice) => invoice.client_id).filter(Boolean))
+    ) as string[]
+    const departmentIds = Array.from(
+      new Set(invoices.map((invoice) => invoice.department_id).filter(Boolean))
+    ) as string[]
+
+    const emptyClients = Promise.resolve({
+      data: [] as Array<{ id: string; company_name: string | null }>,
+      error: null,
+    })
+    const emptyDepartments = Promise.resolve({
+      data: [] as Array<{ id: string; department_name: string | null }>,
+      error: null,
+    })
+
+    const [clientsResult, departmentsResult, articleContactsResult] = await Promise.all([
+      clientIds.length > 0
+        ? supabase.from('clients').select('id, company_name').in('id', clientIds)
+        : emptyClients,
+      departmentIds.length > 0
+        ? supabase.from('departments').select('id, department_name').in('id', departmentIds)
+        : emptyDepartments,
+      supabase
+        .from('article_requests')
+        .select('proforma_invoice_id, contact_id')
+        .in('proforma_invoice_id', ids),
+    ])
+
+    if (clientsResult.error) {
+      throw clientsResult.error
+    }
+
+    if (departmentsResult.error) {
+      throw departmentsResult.error
+    }
+
+    let articleContacts: Array<{
+      proforma_invoice_id: string | null
+      contact_id: string | null
+    }> = []
+
+    if (articleContactsResult.error) {
+      if (!isMissingColumnError(articleContactsResult.error)) {
+        throw articleContactsResult.error
+      }
+    } else {
+      articleContacts = (articleContactsResult.data ?? []) as Array<{
+        proforma_invoice_id: string | null
+        contact_id: string | null
+      }>
+    }
+
+    // Older proforma rows may not have contact_id, so fall back to the contact
+    // recorded on their linked article requests.
+    const fallbackContactByProforma = new Map<string, string>()
+
+    for (const row of articleContacts) {
+      if (
+        row.proforma_invoice_id &&
+        row.contact_id &&
+        !fallbackContactByProforma.has(row.proforma_invoice_id)
+      ) {
+        fallbackContactByProforma.set(row.proforma_invoice_id, row.contact_id)
+      }
+    }
+
+    const contactIds = Array.from(
+      new Set([
+        ...invoices.map((invoice) => invoice.contact_id).filter(Boolean),
+        ...articleContacts.map((row) => row.contact_id).filter(Boolean),
+      ])
+    ) as string[]
+
+    let contacts: Array<{ id: string; contact_name: string | null }> = []
+
+    if (contactIds.length > 0) {
+      const contactsResult = await supabase
+        .from('client_contacts')
+        .select('id, contact_name')
+        .in('id', contactIds)
+
+      if (contactsResult.error) {
+        throw contactsResult.error
+      }
+
+      contacts = (contactsResult.data ?? []) as Array<{
+        id: string
+        contact_name: string | null
+      }>
+    }
+
+    const clientNames = new Map(
+      ((clientsResult.data ?? []) as Array<{
+        id: string
+        company_name: string | null
+      }>).map((client) => [client.id, client.company_name ?? ''])
+    )
+    const departmentNames = new Map(
+      ((departmentsResult.data ?? []) as Array<{
+        id: string
+        department_name: string | null
+      }>).map((department) => [department.id, department.department_name ?? ''])
+    )
+    const contactNames = new Map(
+      contacts.map((contact) => [contact.id, contact.contact_name ?? ''])
+    )
+
+    const rows = invoices.map((invoice) => {
+      const contactId =
+        invoice.contact_id ?? fallbackContactByProforma.get(invoice.id) ?? ''
+      const storedTotal = Number(invoice.grand_total ?? 0)
+      const calculatedTotal =
+        Number(invoice.subtotal ?? 0) +
+        Number(invoice.tax_amount ?? invoice.tax_total ?? 0)
+
+      return {
+        number: invoice.pi_number?.trim() || invoice.id.slice(0, 8).toUpperCase(),
+        dateLabel: formatDocumentDate(
+          invoice.pi_date ?? invoice.invoice_date ?? invoice.created_at
+        ),
+        client: invoice.client_id
+          ? clientNames.get(invoice.client_id) || 'Unknown client'
+          : '—',
+        department: invoice.department_id
+          ? departmentNames.get(invoice.department_id) || 'Unknown department'
+          : '—',
+        contact: contactId ? contactNames.get(contactId) || '—' : '—',
+        amount:
+          Number.isFinite(storedTotal) && storedTotal > 0
+            ? storedTotal
+            : Number.isFinite(calculatedTotal)
+              ? calculatedTotal
+              : 0,
+      }
+    })
+
+    const departmentLabel = options?.departmentLabel?.trim() ?? ''
+    const clientLabel = options?.clientLabel?.trim() ?? ''
+    const scope = [clientLabel, departmentLabel].filter(Boolean).join(' - ')
+    const single = rows.length === 1 && !scope
+
+    const buffer = await renderProformaInvoiceListPdf({
+      rows,
+      title: single ? 'Proforma Invoice Summary' : 'Proforma Invoices',
+      subtitle: scope ? `Pending for Tax Invoice - ${scope}` : single ? '' : 'Pending for Tax Invoice',
+    })
+
+    const datePart = new Date().toISOString().slice(0, 10)
+    const filename = scope
+      ? `Proforma-Invoices-${safeFilenamePart(scope, 'Department')}-${datePart}.pdf`
+      : `Proforma-Invoice-${safeFilenamePart(rows[0]?.number ?? 'Summary', 'Summary')}.pdf`
+
+    return {
+      ok: true,
+      base64: buffer.toString('base64'),
+      filename,
+      mimeType: 'application/pdf',
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error: errorMessage(error, 'Could not generate the proforma invoice list PDF.'),
     }
   }
 }

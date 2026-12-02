@@ -36,6 +36,12 @@ export type BuyerProfile = {
   stateCode: string
 }
 
+export type BankDetails = {
+  accountName: string
+  accountNumber: string
+  ifsc: string
+}
+
 export type InvoiceClientInfo = {
   company_name: string | null
   /** Free-form legacy address; used when the structured fields are empty. */
@@ -80,6 +86,8 @@ export type InvoiceDocumentData = {
   sacCode: string
   buyer: BuyerProfile
   seller: SellerProfile
+  /** Bank details printed on the tax invoice. */
+  bank: BankDetails
   lines: InvoiceDocumentLine[]
   subtotal: number
   taxRate: number
@@ -198,6 +206,11 @@ export const SERVICE_CODE = '9200431'
 export const SERVICE_DESCRIPTION = 'Medical Content Development & Publishing'
 export const SAC_CODE = '998393'
 export const PURCHASE_OF_ARTICLES = 'Purchase of Medical Articles'
+export const SELLER_BANK_DETAILS: BankDetails = {
+  accountName: 'MAITREE INFOMED',
+  accountNumber: '002120100008402',
+  ifsc: 'TJSB0000002',
+}
 export const DECLARATION =
   'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.'
 
@@ -713,6 +726,7 @@ export function buildInvoiceDocumentData(
     sacCode: overrides.sac_code ?? SAC_CODE,
     buyer,
     seller: SELLER_PROFILE,
+    bank: SELLER_BANK_DETAILS,
     lines,
     subtotal,
     taxRate,
