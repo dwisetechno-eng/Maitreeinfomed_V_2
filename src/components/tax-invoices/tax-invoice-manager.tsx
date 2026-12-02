@@ -1011,7 +1011,7 @@ export function TaxInvoiceManager() {
               tooltipText={
                 downloadingId === invoice.id
                   ? 'Generating Word document...'
-                  : 'Download Word (.docx)'
+                  : 'Download TAX INVOICE'
               }
               tooltip="native"
               variant="ghost"

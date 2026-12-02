@@ -336,7 +336,7 @@ export async function downloadProformaDocument(
 /** Render a list-style PDF summary of one or more proforma invoices. */
 export async function downloadProformaInvoiceListPdf(
   invoiceIds: string[],
-  options?: { departmentLabel?: string | null; clientLabel?: string | null }
+  options?: { scopeLabel?: string | null }
 ): Promise<InvoiceDocumentResult> {
   try {
     const ids = Array.from(
@@ -513,15 +513,13 @@ export async function downloadProformaInvoiceListPdf(
       }
     })
 
-    const departmentLabel = options?.departmentLabel?.trim() ?? ''
-    const clientLabel = options?.clientLabel?.trim() ?? ''
-    const scope = [clientLabel, departmentLabel].filter(Boolean).join(' - ')
+    const scope = options?.scopeLabel?.trim() ?? ''
     const single = rows.length === 1 && !scope
 
     const buffer = await renderProformaInvoiceListPdf({
       rows,
       title: single ? 'Proforma Invoice Summary' : 'Proforma Invoices',
-      subtitle: scope ? `Pending for Tax Invoice - ${scope}` : single ? '' : 'Pending for Tax Invoice',
+      subtitle: scope,
     })
 
     const datePart = new Date().toISOString().slice(0, 10)

@@ -29,14 +29,14 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   secondary:
     'border border-slate-200 bg-slate-50 text-slate-700 shadow-sm hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-brand-500 focus-visible:ring-offset-2',
   ghost:
-    'border border-transparent bg-slate-50/70 text-slate-600 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-brand-500',
+    'border border-brand-100 bg-brand-50 text-brand-700 hover:border-brand-200 hover:bg-brand-100 hover:text-brand-800 focus-visible:ring-brand-500',
   danger:
     'border border-red-200 bg-red-50 text-red-700 shadow-sm hover:bg-red-100 hover:border-red-300 focus-visible:ring-red-500 focus-visible:ring-offset-2',
 }
 
 const SIZE_CLASSES: Record<Size, string> = {
-  sm: 'h-8 min-w-8 px-1.5 text-xs rounded-lg',
-  md: 'h-10 min-w-10 px-2.5 text-sm rounded-xl',
+  sm: 'h-9 min-w-9 px-2.5 text-xs rounded-lg',
+  md: 'h-10 min-w-10 px-3 text-sm rounded-xl',
 }
 
 export function IconButton({
