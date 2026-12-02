@@ -38,6 +38,7 @@ import { Alert } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { Modal } from '@/components/ui/modal'
+import { MultiSelectFilter } from '@/components/ui/multi-select-filter'
 import { SpinnerIcon } from '@/components/ui/icons'
 import { SortableHeader } from '@/components/ui/sortable-header'
 import {
@@ -47,6 +48,7 @@ import {
   getArticleTitle,
   type ArticleRequestRow,
 } from '@/lib/article-request-meta'
+import { matchesFilter, parseFilterValues } from '@/lib/filter-values'
 import { deriveArticleStatus } from '@/lib/invoice-links'
 import {
   extractMissingColumnName,
@@ -187,12 +189,12 @@ export function ArticleRequestManager() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const [query, setQuery] = useState('')
-  const [clientFilter, setClientFilter] = useState('')
-  const [departmentFilter, setDepartmentFilter] = useState('')
-  const [vendorFilter, setVendorFilter] = useState('')
-  const [urgencyFilter, setUrgencyFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [billingFilter, setBillingFilter] = useState<'' | 'pending' | 'billed'>('')
+  const [clientFilter, setClientFilter] = useState<string[]>([])
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>([])
+  const [vendorFilter, setVendorFilter] = useState<string[]>([])
+  const [urgencyFilter, setUrgencyFilter] = useState<string[]>([])
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
+  const [billingFilter, setBillingFilter] = useState<string[]>([])
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -206,10 +208,10 @@ export function ArticleRequestManager() {
     const from = params.get('from')
     const to = params.get('to')
 
-    if (status) setStatusFilter(status)
-    if (client) setClientFilter(client)
-    if (department) setDepartmentFilter(department)
-    if (billing === 'pending' || billing === 'billed') setBillingFilter(billing)
+    if (status) setStatusFilter(parseFilterValues(status))
+    if (client) setClientFilter(parseFilterValues(client))
+    if (department) setDepartmentFilter(parseFilterValues(department))
+    if (billing === 'pending' || billing === 'billed') setBillingFilter([billing])
     if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) setDateFrom(from)
     if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) setDateTo(to)
   }, [])
@@ -400,23 +402,30 @@ export function ArticleRequestManager() {
 
   // Keep dependent filters coherent when the client filter changes.
   useEffect(() => {
-    if (!departmentFilter) {
+    if (departmentFilter.length === 0) {
       return
     }
 
-    const department = departments.find((item) => item.id === departmentFilter)
+    const allowed = new Set(
+      departments
+        .filter((department) => matchesFilter(clientFilter, department.client_id))
+        .map((department) => department.id)
+    )
+    const next = departmentFilter.filter((id) => allowed.has(id))
 
-    if (!department || (clientFilter && department.client_id !== clientFilter)) {
-      setDepartmentFilter('')
+    if (next.length !== departmentFilter.length) {
+      setDepartmentFilter(next)
     }
   }, [clientFilter, departmentFilter, departments])
 
   const filterDepartments = useMemo(() => {
-    if (!clientFilter) {
+    if (clientFilter.length === 0) {
       return departments
     }
 
-    return departments.filter((department) => department.client_id === clientFilter)
+    return departments.filter((department) =>
+      clientFilter.includes(department.client_id ?? '')
+    )
   }, [clientFilter, departments])
 
   const formDepartments = useMemo(() => {
@@ -451,29 +460,31 @@ export function ArticleRequestManager() {
     const term = query.trim().toLowerCase()
 
     const filtered = articles.filter((article) => {
-      if (clientFilter && article.client_id !== clientFilter) {
+      if (!matchesFilter(clientFilter, article.client_id)) {
         return false
       }
 
-      if (departmentFilter && article.department_id !== departmentFilter) {
+      if (!matchesFilter(departmentFilter, article.department_id)) {
         return false
       }
 
-      if (vendorFilter && article.vendor_id !== vendorFilter) {
+      if (!matchesFilter(vendorFilter, article.vendor_id)) {
         return false
       }
 
-      if (urgencyFilter && normalizeUrgency(article.urgency) !== urgencyFilter) {
+      if (!matchesFilter(urgencyFilter, normalizeUrgency(article.urgency))) {
         return false
       }
 
-      if (statusFilter && (articleStatuses.get(article.id) ?? '') !== statusFilter) {
+      if (!matchesFilter(statusFilter, articleStatuses.get(article.id))) {
         return false
       }
 
-      if (billingFilter) {
+      if (billingFilter.length > 0) {
         const billed = Boolean(article.proforma_invoice_id || article.tax_invoice_id)
-        if (billingFilter === 'billed' ? !billed : billed) {
+        const bucket = billed ? 'billed' : 'pending'
+
+        if (!billingFilter.includes(bucket)) {
           return false
         }
       }
@@ -1309,62 +1320,83 @@ export function ArticleRequestManager() {
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-            <FilterSelect label="Client" value={clientFilter} onChange={setClientFilter}>
-              <option value="">All clients</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.company_name}
-                </option>
-              ))}
-            </FilterSelect>
+            <MultiSelectFilter
+              label="Client"
+              labelPlural="Clients"
+              allLabel="All clients"
+              options={clients.map((client) => ({
+                value: client.id,
+                label: client.company_name,
+              }))}
+              selected={clientFilter}
+              onChange={setClientFilter}
+              size="sm"
+            />
 
-            <FilterSelect label="Department" value={departmentFilter} onChange={setDepartmentFilter}>
-              <option value="">All departments</option>
-              {filterDepartments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.department_name}
-                </option>
-              ))}
-            </FilterSelect>
+            <MultiSelectFilter
+              label="Department"
+              labelPlural="Departments"
+              allLabel="All departments"
+              options={filterDepartments.map((department) => ({
+                value: department.id,
+                label: department.department_name,
+              }))}
+              selected={departmentFilter}
+              onChange={setDepartmentFilter}
+              size="sm"
+            />
 
-            <FilterSelect label="Vendor" value={vendorFilter} onChange={setVendorFilter}>
-              <option value="">All vendors</option>
-              {vendors.map((vendor) => (
-                <option key={vendor.id} value={vendor.id}>
-                  {vendor.vendor_name}
-                </option>
-              ))}
-            </FilterSelect>
+            <MultiSelectFilter
+              label="Vendor"
+              labelPlural="Vendors"
+              allLabel="All vendors"
+              options={vendors.map((vendor) => ({
+                value: vendor.id,
+                label: vendor.vendor_name,
+              }))}
+              selected={vendorFilter}
+              onChange={setVendorFilter}
+              size="sm"
+            />
 
-            <FilterSelect label="Urgency" value={urgencyFilter} onChange={setUrgencyFilter}>
-              <option value="">All urgency</option>
-              {URGENCIES.map((urgency) => (
-                <option key={urgency} value={urgency}>
-                  {titleCase(urgency)}
-                </option>
-              ))}
-            </FilterSelect>
+            <MultiSelectFilter
+              label="Urgency"
+              labelPlural="Urgencies"
+              allLabel="All urgency"
+              options={URGENCIES.map((urgency) => ({
+                value: urgency,
+                label: titleCase(urgency),
+              }))}
+              selected={urgencyFilter}
+              onChange={setUrgencyFilter}
+              size="sm"
+            />
 
-            <FilterSelect label="Status" value={statusFilter} onChange={setStatusFilter}>
-              <option value="">All statuses</option>
-              {statuses.map((status) => (
-                <option key={status.status_code} value={status.status_code}>
-                  {status.status_label}
-                </option>
-              ))}
-            </FilterSelect>
+            <MultiSelectFilter
+              label="Status"
+              labelPlural="Statuses"
+              allLabel="All statuses"
+              options={statuses.map((status) => ({
+                value: status.status_code,
+                label: status.status_label,
+              }))}
+              selected={statusFilter}
+              onChange={setStatusFilter}
+              size="sm"
+            />
 
-            <FilterSelect
+            <MultiSelectFilter
               label="Billing"
-              value={billingFilter}
-              onChange={(value) =>
-                setBillingFilter(value === 'pending' || value === 'billed' ? value : '')
-              }
-            >
-              <option value="">Pending and billed</option>
-              <option value="pending">Pending billing</option>
-              <option value="billed">Billed (on PI or tax invoice)</option>
-            </FilterSelect>
+              labelPlural="Billing"
+              allLabel="Pending and billed"
+              options={[
+                { value: 'pending', label: 'Pending billing' },
+                { value: 'billed', label: 'Billed (on PI or tax invoice)' },
+              ]}
+              selected={billingFilter}
+              onChange={setBillingFilter}
+              size="sm"
+            />
 
             <label className="block">
               <span className="sr-only">Requested from</span>
@@ -1393,36 +1425,72 @@ export function ArticleRequestManager() {
             </label>
           </div>
 
-          {(billingFilter || dateFrom || dateTo || statusFilter || clientFilter || departmentFilter) && (
+          {(billingFilter.length > 0 ||
+            dateFrom ||
+            dateTo ||
+            statusFilter.length > 0 ||
+            clientFilter.length > 0 ||
+            departmentFilter.length > 0 ||
+            vendorFilter.length > 0 ||
+            urgencyFilter.length > 0) && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
               <span>Filters:</span>
-              {statusFilter && (
+              {statusFilter.map((code) => (
                 <FilterChip
+                  key={`status-${code}`}
                   label={`Status: ${
-                    statuses.find((status) => status.status_code === statusFilter)?.status_label ??
-                    statusFilter
+                    statuses.find((status) => status.status_code === code)?.status_label ?? code
                   }`}
-                  onClear={() => setStatusFilter('')}
+                  onClear={() =>
+                    setStatusFilter((current) => current.filter((value) => value !== code))
+                  }
                 />
-              )}
-              {clientFilter && (
+              ))}
+              {clientFilter.map((id) => (
                 <FilterChip
-                  label={`Client: ${clientNames.get(clientFilter) ?? 'Unknown'}`}
-                  onClear={() => setClientFilter('')}
+                  key={`client-${id}`}
+                  label={`Client: ${clientNames.get(id) ?? 'Unknown'}`}
+                  onClear={() =>
+                    setClientFilter((current) => current.filter((value) => value !== id))
+                  }
                 />
-              )}
-              {departmentFilter && (
+              ))}
+              {departmentFilter.map((id) => (
                 <FilterChip
-                  label={`Department: ${departmentNames.get(departmentFilter) ?? 'Unknown'}`}
-                  onClear={() => setDepartmentFilter('')}
+                  key={`department-${id}`}
+                  label={`Department: ${departmentNames.get(id) ?? 'Unknown'}`}
+                  onClear={() =>
+                    setDepartmentFilter((current) => current.filter((value) => value !== id))
+                  }
                 />
-              )}
-              {billingFilter && (
+              ))}
+              {vendorFilter.map((id) => (
                 <FilterChip
-                  label={billingFilter === 'pending' ? 'Pending billing' : 'Billed'}
-                  onClear={() => setBillingFilter('')}
+                  key={`vendor-${id}`}
+                  label={`Vendor: ${vendorNames.get(id) ?? 'Unknown'}`}
+                  onClear={() =>
+                    setVendorFilter((current) => current.filter((value) => value !== id))
+                  }
                 />
-              )}
+              ))}
+              {urgencyFilter.map((urgency) => (
+                <FilterChip
+                  key={`urgency-${urgency}`}
+                  label={`Urgency: ${titleCase(urgency)}`}
+                  onClear={() =>
+                    setUrgencyFilter((current) => current.filter((value) => value !== urgency))
+                  }
+                />
+              ))}
+              {billingFilter.map((bucket) => (
+                <FilterChip
+                  key={`billing-${bucket}`}
+                  label={bucket === 'pending' ? 'Pending billing' : 'Billed'}
+                  onClear={() =>
+                    setBillingFilter((current) => current.filter((value) => value !== bucket))
+                  }
+                />
+              ))}
               {(dateFrom || dateTo) && (
                 <FilterChip
                   label={
@@ -1441,10 +1509,12 @@ export function ArticleRequestManager() {
               <button
                 type="button"
                 onClick={() => {
-                  setStatusFilter('')
-                  setClientFilter('')
-                  setDepartmentFilter('')
-                  setBillingFilter('')
+                  setStatusFilter([])
+                  setClientFilter([])
+                  setDepartmentFilter([])
+                  setVendorFilter([])
+                  setUrgencyFilter([])
+                  setBillingFilter([])
                   setDateFrom('')
                   setDateTo('')
                 }}
@@ -2004,32 +2074,6 @@ export function ArticleRequestManager() {
         onConfirm={() => void handleDelete()}
       />
     </div>
-  )
-}
-
-function FilterSelect({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  children: React.ReactNode
-}) {
-  return (
-    <label className="block">
-      <span className="sr-only">{label}</span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={`Filter by ${label.toLowerCase()}`}
-        className={`${inputClass} py-1.5 text-xs`}
-      >
-        {children}
-      </select>
-    </label>
   )
 }
 

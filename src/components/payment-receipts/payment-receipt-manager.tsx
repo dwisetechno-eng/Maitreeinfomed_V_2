@@ -40,8 +40,10 @@ import { Alert } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { Modal } from '@/components/ui/modal'
+import { MultiSelectFilter } from '@/components/ui/multi-select-filter'
 import { SpinnerIcon } from '@/components/ui/icons'
 import { SortableHeader } from '@/components/ui/sortable-header'
+import { matchesFilter } from '@/lib/filter-values'
 import { isMissingTableError } from '@/lib/supabase-errors'
 import { nextTableSort, sortTableRows, type TableSort } from '@/lib/table-sort'
 import { groupReceiptsByMonth } from '@/lib/receipt-grouping'
@@ -117,8 +119,8 @@ export function PaymentReceiptManager() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const [query, setQuery] = useState('')
-  const [clientFilter, setClientFilter] = useState('')
-  const [modeFilter, setModeFilter] = useState('')
+  const [clientFilter, setClientFilter] = useState<string[]>([])
+  const [modeFilter, setModeFilter] = useState<string[]>([])
   const [groupByMonth, setGroupByMonth] = useState(true)
   const [sort, setSort] = useState<TableSort<ReceiptSortKey>>({
     key: 'date',
@@ -224,11 +226,11 @@ export function PaymentReceiptManager() {
     const term = query.trim().toLowerCase()
 
     const filtered = receipts.filter((receipt) => {
-      if (clientFilter && receipt.client_id !== clientFilter) {
+      if (!matchesFilter(clientFilter, receipt.client_id)) {
         return false
       }
 
-      if (modeFilter && (receipt.payment_mode ?? '') !== modeFilter) {
+      if (!matchesFilter(modeFilter, receipt.payment_mode)) {
         return false
       }
 
@@ -718,39 +720,31 @@ export function PaymentReceiptManager() {
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label className="sr-only" htmlFor="receipt-client-filter">
-              Filter by client
-            </label>
-            <select
-              id="receipt-client-filter"
-              value={clientFilter}
-              onChange={(event) => setClientFilter(event.target.value)}
-              className={`${inputClass} sm:w-48`}
-            >
-              <option value="">All clients</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.company_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Client"
+              labelPlural="Clients"
+              allLabel="All clients"
+              options={clients.map((client) => ({
+                value: client.id,
+                label: client.company_name,
+              }))}
+              selected={clientFilter}
+              onChange={setClientFilter}
+              className="sm:w-48"
+            />
 
-            <label className="sr-only" htmlFor="receipt-mode-filter">
-              Filter by payment mode
-            </label>
-            <select
-              id="receipt-mode-filter"
-              value={modeFilter}
-              onChange={(event) => setModeFilter(event.target.value)}
-              className={`${inputClass} sm:w-44`}
-            >
-              <option value="">All modes</option>
-              {PAYMENT_MODES.map((mode) => (
-                <option key={mode.value} value={mode.value}>
-                  {mode.label}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Payment mode"
+              labelPlural="Payment modes"
+              allLabel="All modes"
+              options={PAYMENT_MODES.map((mode) => ({
+                value: mode.value,
+                label: mode.label,
+              }))}
+              selected={modeFilter}
+              onChange={setModeFilter}
+              className="sm:w-44"
+            />
 
             <button
               type="button"

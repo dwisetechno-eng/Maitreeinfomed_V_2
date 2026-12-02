@@ -40,6 +40,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { InboxIcon, PlusIcon, RefreshIcon, SpinnerIcon } from '@/components/ui/icons'
 import { Modal } from '@/components/ui/modal'
+import { MultiSelectFilter } from '@/components/ui/multi-select-filter'
 import { SortableHeader } from '@/components/ui/sortable-header'
 import {
   getArticleQuantity,
@@ -47,6 +48,7 @@ import {
   getArticleTitle,
   type ArticleRequestRow,
 } from '@/lib/article-request-meta'
+import { matchesFilter, parseFilterValues } from '@/lib/filter-values'
 import {
   groupInvoicesByClientAndDepartment,
   invoiceDepartmentRef,
@@ -134,9 +136,9 @@ export function ProformaInvoicesManager() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const [query, setQuery] = useState('')
-  const [clientFilter, setClientFilter] = useState('')
-  const [departmentFilter, setDepartmentFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [clientFilter, setClientFilter] = useState<string[]>([])
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>([])
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
   const [grouped, setGrouped] = useState(true)
   const [sort, setSort] = useState<TableSort<ProformaSortKey>>({
     key: 'date',
@@ -150,9 +152,9 @@ export function ProformaInvoicesManager() {
     const status = params.get('status')
     const client = params.get('client')
     const department = params.get('department')
-    if (status) setStatusFilter(status)
-    if (client) setClientFilter(client)
-    if (department) setDepartmentFilter(department)
+    if (status) setStatusFilter(parseFilterValues(status))
+    if (client) setClientFilter(parseFilterValues(client))
+    if (department) setDepartmentFilter(parseFilterValues(department))
   }, [])
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -280,38 +282,45 @@ export function ProformaInvoicesManager() {
 
   // Keep dependent filters coherent when the client filter changes.
   useEffect(() => {
-    if (!departmentFilter || departments.length === 0) {
+    if (departmentFilter.length === 0 || departments.length === 0) {
       return
     }
 
-    const department = departments.find((item) => item.id === departmentFilter)
+    const allowed = new Set(
+      departments
+        .filter((department) => matchesFilter(clientFilter, department.client_id))
+        .map((department) => department.id)
+    )
+    const next = departmentFilter.filter((id) => allowed.has(id))
 
-    if (!department || (clientFilter && department.client_id !== clientFilter)) {
-      setDepartmentFilter('')
+    if (next.length !== departmentFilter.length) {
+      setDepartmentFilter(next)
     }
   }, [clientFilter, departmentFilter, departments])
 
   const filterDepartments = useMemo(() => {
-    if (!clientFilter) {
+    if (clientFilter.length === 0) {
       return departments
     }
 
-    return departments.filter((department) => department.client_id === clientFilter)
+    return departments.filter((department) =>
+      clientFilter.includes(department.client_id ?? '')
+    )
   }, [clientFilter, departments])
 
   const filteredInvoices = useMemo(() => {
     const term = query.trim().toLowerCase()
 
     const filtered = invoices.filter((invoice) => {
-      if (clientFilter && invoice.client_id !== clientFilter) {
+      if (!matchesFilter(clientFilter, invoice.client_id)) {
         return false
       }
 
-      if (departmentFilter && invoice.department_id !== departmentFilter) {
+      if (!matchesFilter(departmentFilter, invoice.department_id)) {
         return false
       }
 
-      if (statusFilter && invoice.status_code !== statusFilter) {
+      if (!matchesFilter(statusFilter, invoice.status_code)) {
         return false
       }
 
@@ -966,9 +975,15 @@ export function ProformaInvoicesManager() {
     }
 
     const scopeLabel = [
-      clientFilter ? clientNames.get(clientFilter) : null,
-      departmentFilter ? departmentNames.get(departmentFilter) : null,
-      statusFilter ? statusLabels.get(statusFilter) : null,
+      clientFilter.length > 0
+        ? clientFilter.map((id) => clientNames.get(id) ?? id).join(', ')
+        : null,
+      departmentFilter.length > 0
+        ? departmentFilter.map((id) => departmentNames.get(id) ?? id).join(', ')
+        : null,
+      statusFilter.length > 0
+        ? statusFilter.map((code) => statusLabels.get(code) ?? code).join(', ')
+        : null,
       query.trim() ? `Search: ${query.trim()}` : null,
     ]
       .filter((part): part is string => Boolean(part))
@@ -1243,56 +1258,44 @@ export function ProformaInvoicesManager() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="pi-client-filter">
-              Filter by client
-            </label>
-            <select
-              id="pi-client-filter"
-              value={clientFilter}
-              onChange={(event) => setClientFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-44`}
-            >
-              <option value="">All clients</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.company_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Client"
+              labelPlural="Clients"
+              allLabel="All clients"
+              options={clients.map((client) => ({
+                value: client.id,
+                label: client.company_name,
+              }))}
+              selected={clientFilter}
+              onChange={setClientFilter}
+              className="w-full sm:w-44"
+            />
 
-            <label className="sr-only" htmlFor="pi-department-filter">
-              Filter by department
-            </label>
-            <select
-              id="pi-department-filter"
-              value={departmentFilter}
-              onChange={(event) => setDepartmentFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-44`}
-            >
-              <option value="">All departments</option>
-              {filterDepartments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.department_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Department"
+              labelPlural="Departments"
+              allLabel="All departments"
+              options={filterDepartments.map((department) => ({
+                value: department.id,
+                label: department.department_name,
+              }))}
+              selected={departmentFilter}
+              onChange={setDepartmentFilter}
+              className="w-full sm:w-44"
+            />
 
-            <label className="sr-only" htmlFor="pi-status-filter">
-              Filter by status
-            </label>
-            <select
-              id="pi-status-filter"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-40`}
-            >
-              <option value="">All statuses</option>
-              {statuses.map((status) => (
-                <option key={status.status_code} value={status.status_code}>
-                  {status.status_label}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Status"
+              labelPlural="Statuses"
+              allLabel="All statuses"
+              options={statuses.map((status) => ({
+                value: status.status_code,
+                label: status.status_label,
+              }))}
+              selected={statusFilter}
+              onChange={setStatusFilter}
+              className="w-full sm:w-40"
+            />
 
             <button
               type="button"

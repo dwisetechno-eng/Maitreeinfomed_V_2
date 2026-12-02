@@ -38,7 +38,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { InboxIcon, PlusIcon, SpinnerIcon } from '@/components/ui/icons'
 import { Modal } from '@/components/ui/modal'
+import { MultiSelectFilter } from '@/components/ui/multi-select-filter'
 import { SortableHeader } from '@/components/ui/sortable-header'
+import { matchesFilter, parseFilterValues } from '@/lib/filter-values'
 import {
   groupInvoicesByClientAndDepartment,
   invoiceDepartmentRef,
@@ -103,9 +105,9 @@ export function TaxInvoiceManager() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const [query, setQuery] = useState('')
-  const [clientFilter, setClientFilter] = useState('')
-  const [departmentFilter, setDepartmentFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [clientFilter, setClientFilter] = useState<string[]>([])
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>([])
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
   const [grouped, setGrouped] = useState(true)
   const [sort, setSort] = useState<TableSort<TaxSortKey>>({
     key: 'date',
@@ -119,9 +121,9 @@ export function TaxInvoiceManager() {
     const status = params.get('status')
     const client = params.get('client')
     const department = params.get('department')
-    if (status) setStatusFilter(status)
-    if (client) setClientFilter(client)
-    if (department) setDepartmentFilter(department)
+    if (status) setStatusFilter(parseFilterValues(status))
+    if (client) setClientFilter(parseFilterValues(client))
+    if (department) setDepartmentFilter(parseFilterValues(department))
   }, [])
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -167,6 +169,11 @@ export function TaxInvoiceManager() {
     }
     return map
   }, [departments])
+
+  const statusOptions = useMemo(
+    () => [...statusLabels.entries()].map(([value, label]) => ({ value, label })),
+    [statusLabels]
+  )
 
   const loadData = useCallback(async (options?: { silent?: boolean }) => {
     if (!options?.silent) {
@@ -272,23 +279,30 @@ export function TaxInvoiceManager() {
 
   // Keep dependent filters coherent when the client filter changes.
   useEffect(() => {
-    if (!departmentFilter || departments.length === 0) {
+    if (departmentFilter.length === 0 || departments.length === 0) {
       return
     }
 
-    const department = departments.find((item) => item.id === departmentFilter)
+    const allowed = new Set(
+      departments
+        .filter((department) => matchesFilter(clientFilter, department.client_id))
+        .map((department) => department.id)
+    )
+    const next = departmentFilter.filter((id) => allowed.has(id))
 
-    if (!department || (clientFilter && department.client_id !== clientFilter)) {
-      setDepartmentFilter('')
+    if (next.length !== departmentFilter.length) {
+      setDepartmentFilter(next)
     }
   }, [clientFilter, departmentFilter, departments])
 
   const filterDepartments = useMemo(() => {
-    if (!clientFilter) {
+    if (clientFilter.length === 0) {
       return departments
     }
 
-    return departments.filter((department) => department.client_id === clientFilter)
+    return departments.filter((department) =>
+      clientFilter.includes(department.client_id ?? '')
+    )
   }, [clientFilter, departments])
 
   const taxDepartmentRefs = useMemo<Map<string, InvoiceDepartmentRef>>(
@@ -306,17 +320,20 @@ export function TaxInvoiceManager() {
     const term = query.trim().toLowerCase()
 
     const filtered = invoices.filter((invoice) => {
-      if (clientFilter && invoice.client_id !== clientFilter) {
+      if (!matchesFilter(clientFilter, invoice.client_id)) {
         return false
       }
 
       const department = departmentForInvoice(invoice)
 
-      if (departmentFilter && !department.ids.includes(departmentFilter)) {
+      if (
+        departmentFilter.length > 0 &&
+        !department.ids.some((id) => departmentFilter.includes(id))
+      ) {
         return false
       }
 
-      if (statusFilter && effectiveTaxStatus(invoice) !== statusFilter) {
+      if (!matchesFilter(statusFilter, effectiveTaxStatus(invoice))) {
         return false
       }
 
@@ -1144,57 +1161,41 @@ export function TaxInvoiceManager() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="ti-client-filter">
-              Filter by client
-            </label>
-            <select
-              id="ti-client-filter"
-              value={clientFilter}
-              onChange={(event) => setClientFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-44`}
-            >
-              <option value="">All clients</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.company_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Client"
+              labelPlural="Clients"
+              allLabel="All clients"
+              options={clients.map((client) => ({
+                value: client.id,
+                label: client.company_name,
+              }))}
+              selected={clientFilter}
+              onChange={setClientFilter}
+              className="w-full sm:w-44"
+            />
 
-            <label className="sr-only" htmlFor="ti-department-filter">
-              Filter by department
-            </label>
-            <select
-              id="ti-department-filter"
-              value={departmentFilter}
-              onChange={(event) => setDepartmentFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-44`}
-            >
-              <option value="">All departments</option>
-              {filterDepartments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.department_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Department"
+              labelPlural="Departments"
+              allLabel="All departments"
+              options={filterDepartments.map((department) => ({
+                value: department.id,
+                label: department.department_name,
+              }))}
+              selected={departmentFilter}
+              onChange={setDepartmentFilter}
+              className="w-full sm:w-44"
+            />
 
-            <label className="sr-only" htmlFor="ti-status-filter">
-              Filter by status
-            </label>
-            <select
-              id="ti-status-filter"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
-              className={`${inputClass} w-full sm:w-40`}
-            >
-              <option value="">All statuses</option>
-              {statuses.map((status) => (
-                <option key={status.status_code} value={status.status_code}>
-                  {status.status_label}
-                </option>
-              ))}
-              <option value="OVERDUE">Overdue</option>
-            </select>
+            <MultiSelectFilter
+              label="Status"
+              labelPlural="Statuses"
+              allLabel="All statuses"
+              options={statusOptions}
+              selected={statusFilter}
+              onChange={setStatusFilter}
+              className="w-full sm:w-40"
+            />
 
             <button
               type="button"

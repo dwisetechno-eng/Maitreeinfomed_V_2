@@ -20,7 +20,9 @@ import {
 import { Alert } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Modal } from '@/components/ui/modal'
+import { MultiSelectFilter } from '@/components/ui/multi-select-filter'
 import { SpinnerIcon } from '@/components/ui/icons'
+import { matchesFilter } from '@/lib/filter-values'
 import { createClient } from '@/utils/supabase/client'
 
 type ClientRow = { id: string; company_name: string }
@@ -61,8 +63,8 @@ export function ClientContactManager() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [clientFilter, setClientFilter] = useState('')
-  const [departmentFilter, setDepartmentFilter] = useState('')
+  const [clientFilter, setClientFilter] = useState<string[]>([])
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>([])
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const [dialog, setDialog] = useState<DialogState | null>(null)
@@ -144,25 +146,32 @@ export function ClientContactManager() {
     void loadData()
   }, [loadData])
 
-  // When the client filter changes, reset a department filter that no longer applies.
+  // When the client filter changes, reset department filters that no longer apply.
   useEffect(() => {
-    if (!departmentFilter) {
+    if (departmentFilter.length === 0) {
       return
     }
 
-    const department = departments.find((item) => item.id === departmentFilter)
+    const allowed = new Set(
+      departments
+        .filter((department) => matchesFilter(clientFilter, department.client_id))
+        .map((department) => department.id)
+    )
+    const next = departmentFilter.filter((id) => allowed.has(id))
 
-    if (!department || (clientFilter && department.client_id !== clientFilter)) {
-      setDepartmentFilter('')
+    if (next.length !== departmentFilter.length) {
+      setDepartmentFilter(next)
     }
   }, [clientFilter, departmentFilter, departments])
 
   const filterDepartments = useMemo(() => {
-    if (!clientFilter) {
+    if (clientFilter.length === 0) {
       return departments
     }
 
-    return departments.filter((department) => department.client_id === clientFilter)
+    return departments.filter((department) =>
+      clientFilter.includes(department.client_id ?? '')
+    )
   }, [clientFilter, departments])
 
   const formDepartments = useMemo(() => {
@@ -177,11 +186,11 @@ export function ClientContactManager() {
     const term = query.trim().toLowerCase()
 
     return contacts.filter((contact) => {
-      if (clientFilter && contact.client_id !== clientFilter) {
+      if (!matchesFilter(clientFilter, contact.client_id)) {
         return false
       }
 
-      if (departmentFilter && contact.department_id !== departmentFilter) {
+      if (!matchesFilter(departmentFilter, contact.department_id)) {
         return false
       }
 
@@ -386,39 +395,31 @@ export function ClientContactManager() {
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label className="sr-only" htmlFor="contact-client-filter">
-              Filter by client
-            </label>
-            <select
-              id="contact-client-filter"
-              value={clientFilter}
-              onChange={(event) => setClientFilter(event.target.value)}
-              className={`${inputClass} sm:w-48`}
-            >
-              <option value="">All clients</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.company_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Client"
+              labelPlural="Clients"
+              allLabel="All clients"
+              options={clients.map((client) => ({
+                value: client.id,
+                label: client.company_name,
+              }))}
+              selected={clientFilter}
+              onChange={setClientFilter}
+              className="sm:w-48"
+            />
 
-            <label className="sr-only" htmlFor="contact-department-filter">
-              Filter by department
-            </label>
-            <select
-              id="contact-department-filter"
-              value={departmentFilter}
-              onChange={(event) => setDepartmentFilter(event.target.value)}
-              className={`${inputClass} sm:w-48`}
-            >
-              <option value="">All departments</option>
-              {filterDepartments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.department_name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="Department"
+              labelPlural="Departments"
+              allLabel="All departments"
+              options={filterDepartments.map((department) => ({
+                value: department.id,
+                label: department.department_name,
+              }))}
+              selected={departmentFilter}
+              onChange={setDepartmentFilter}
+              className="sm:w-48"
+            />
 
             <button
               type="button"
